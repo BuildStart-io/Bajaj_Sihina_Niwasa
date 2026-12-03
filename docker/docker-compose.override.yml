@@ -3,11 +3,40 @@
 
 services:
   studio:
+    container_name: p11-supabase-studio
     # Expose Studio on host port 3030 by default (change using STUDIO_PORT env var)
     ports:
       - "${STUDIO_PORT:-3030}:3000"
 
+  api-gw:
+    container_name: p11-supabase-envoy
+
+  auth:
+    container_name: p11-supabase-auth
+
+  rest:
+    container_name: p11-supabase-rest
+
+  realtime:
+    container_name: p11-realtime-dev.supabase-realtime
+
+  storage:
+    container_name: p11-supabase-storage
+
+  imgproxy:
+    container_name: p11-supabase-imgproxy
+
+  meta:
+    container_name: p11-supabase-meta
+
+  db:
+    container_name: p11-supabase-db
+
+  supavisor:
+    container_name: p11-supabase-pooler
+
   functions:
+    container_name: p11-supabase-edge-functions
     environment:
       # ── BuildStart.io edge function secrets ──────────────────────────────────
       AI_GENERATE_URL: ${AI_GENERATE_URL}
@@ -15,8 +44,39 @@ services:
       WAHA_BASE_URL: ${WAHA_BASE_URL}
       WAHA_API_KEY: ${WAHA_API_KEY}
       MINIO_ENDPOINT: ${MINIO_ENDPOINT}
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-http://localhost:9010}
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
       MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
       MINIO_REGION: ${MINIO_REGION}
       FIREBASE_SERVICE_ACCOUNT_JSON: ${FIREBASE_SERVICE_ACCOUNT_JSON:-}
-      WEBHOOK_URL_OVERRIDE: "https://regards-translate-adventures-pine.trycloudflare.com/functions/v1/webhook-wsender"
+      WEBHOOK_URL_OVERRIDE: "http://api-gw:8000/functions/v1/webhook-wsender_bajaj"
+
+  minio:
+    container_name: p11-minio
+    image: elestio/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    ports:
+      - "${MINIO_PORT:-9010}:9000"
+      - "${MINIO_CONSOLE_PORT:-9011}:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-supa-storage}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-secret1234}
+    volumes:
+      - ./volumes/minio:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  waha:
+    container_name: p11-waha
+    image: devlikeapro/waha:latest
+    restart: unless-stopped
+    ports:
+      - "${WAHA_PORT:-3005}:3000"
+    environment:
+      WHATSAPP_API_KEY: ${WAHA_API_KEY:-buildstart_waha_api_secr3t_123}
+      WAHA_DASHBOARD_ENABLED: "true"
+      WHATSAPP_HOOK_URL: "http://api-gw:8000/functions/v1/webhook-wsender_bajaj"
