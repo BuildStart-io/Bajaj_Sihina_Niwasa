@@ -183,7 +183,7 @@ export default function VariationEditor({ variations, onChange }: VariationEdito
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <Label>Variations</Label>
+        <Label>Additional Variations (Optional)</Label>
         <Button type="button" variant="outline" size="sm" onClick={addVariation}>
           <Plus className="mr-1 h-3 w-3" />
           Add Variation
@@ -191,14 +191,14 @@ export default function VariationEditor({ variations, onChange }: VariationEdito
       </div>
 
       {variations.length === 0 && (
-        <p className="text-sm text-muted-foreground">No variations. Add one to set variation-based pricing.</p>
+        <p className="text-sm text-muted-foreground">No additional variations. Add one for options like Color.</p>
       )}
 
       {variations.map((variation, varIndex) => (
         <div key={varIndex} className="rounded-lg border p-4 space-y-3">
           <div className="flex items-center gap-2">
             <Input
-              placeholder="e.g. Size, Color"
+              placeholder="e.g. Color, Edition"
               value={variation.name}
               onChange={(e) => updateVariationName(varIndex, e.target.value)}
               className="flex-1"
@@ -216,7 +216,7 @@ export default function VariationEditor({ variations, onChange }: VariationEdito
               <span />
               <span />
             </div>
-            {variation.options.map((option, optIndex) => {
+            {(variation.options || []).map((option, optIndex) => {
               const expandKey = `${varIndex}-${optIndex}`;
               const isExpanded = expandedOptions[expandKey];
               const hasSubVariants = option.subVariants && option.subVariants.length > 0;
