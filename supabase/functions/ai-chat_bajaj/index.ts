@@ -33,13 +33,21 @@ serve(async (req) => {
 
     console.log(`Processing AI chat for ${phoneNumber} (user: ${userId}): ${message}`);
 
-    // Fetch products, FAQs, settings, profile, and platform limits
-    const [productsRes, faqsRes, settingsRes, profileRes, platformLimitsRes] = await Promise.all([
+    // Fetch products, FAQs, settings, profile, platform limits, and previously sent media
+    const [productsRes, faqsRes, settingsRes, profileRes, platformLimitsRes, priorMediaRes] = await Promise.all([
       supabase.from("products").select("*").eq("is_active", true).eq("user_id", userId),
       supabase.from("faqs").select("*, products(name)").eq("is_active", true).eq("user_id", userId),
       supabase.from("settings").select("key, value").eq("user_id", userId),
       supabase.from("profiles").select("plan_tier, billing_cycle_start, is_paused, addon_contacts, addon_orders").eq("user_id", userId).single(),
       supabase.from("platform_settings").select("value").eq("key", "plan_limits").single(),
+      supabase
+        .from("conversations")
+        .select("metadata, message, message_type")
+        .eq("user_id", userId)
+        .eq("phone_number", phoneNumber || "")
+        .eq("direction", "outbound")
+        .order("created_at", { ascending: false })
+        .limit(200),
     ]);
 
     // Check if account is paused
@@ -119,6 +127,12 @@ serve(async (req) => {
     const deliverySettings = settings.find(s => s.key === "delivery_settings")?.value || {};
     const freeDeliveryThreshold = deliverySettings.free_delivery_threshold || 0;
 
+    const isAvailableLeasingRate = (val: unknown) => {
+      if (val === null || val === undefined || val === "") return false;
+      const trimmed = String(val).trim();
+      return trimmed !== "" && !/call finance/i.test(trimmed);
+    };
+
     const formatLeasingRate = (val: unknown) => {
       if (val === null || val === undefined || val === "") return "N/A";
       if (typeof val === "number") return `LKR ${val.toLocaleString("en-US")}/mo`;
@@ -130,17 +144,80 @@ serve(async (req) => {
       return trimmed;
     };
 
+    const normalizeUrls = (raw: unknown): string[] => {
+      let arr: unknown[] = [];
+      if (Array.isArray(raw)) {
+        arr = raw;
+      } else if (typeof raw === "string") {
+        const trimmed = raw.trim();
+        if (trimmed.startsWith("[")) {
+          try {
+            const parsed = JSON.parse(trimmed);
+            if (Array.isArray(parsed)) arr = parsed;
+          } catch { /* ignore */ }
+        } else if (trimmed) {
+          arr = [trimmed];
+        }
+      }
+      return arr
+        .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+        .map((u) => u.trim());
+    };
+
+    if (priorMediaRes.error) {
+      console.warn("Error fetching prior media:", priorMediaRes.error);
+    }
+
+    const alreadySentMedia = new Set<string>();
+    for (const row of priorMediaRes.data || []) {
+      const meta = (row as any)?.metadata;
+      let hasRecordedImageUrls = false;
+      if (meta && typeof meta === "object") {
+        for (const field of ["imageUrls", "faqMedia"]) {
+          const arr = meta[field];
+          if (Array.isArray(arr)) {
+            if (field === "imageUrls" && arr.length > 0) hasRecordedImageUrls = true;
+            for (const u of arr) {
+              if (typeof u === "string" && u.trim()) alreadySentMedia.add(u.trim());
+            }
+          }
+        }
+        if (typeof meta.imageUrl === "string" && meta.imageUrl.trim()) {
+          hasRecordedImageUrls = true;
+          alreadySentMedia.add(meta.imageUrl.trim());
+        }
+      }
+
+      // Legacy fallback: prior outbound image messages saved before metadata.imageUrls existed
+      if (!hasRecordedImageUrls && (row as any)?.message_type === "image" && typeof (row as any)?.message === "string") {
+        const msgLower = (row as any).message.toLowerCase();
+        for (const p of products) {
+          const pname = String(p.name || "").trim().toLowerCase();
+          if (pname && msgLower.includes(pname)) {
+            for (const u of normalizeUrls(p.images)) {
+              alreadySentMedia.add(u);
+            }
+          }
+        }
+      }
+    }
+    console.log(`Already sent media for ${phoneNumber}: ${alreadySentMedia.size} URL(s)`);
+
     const productCatalog = products.map(p => {
       let line = `- ${p.name}: Cash Selling Price LKR ${Number(p.price).toLocaleString("en-US")}/- (${p.product_type})`;
       if (p.product_type === "physical" && p.delivery_price && p.delivery_price > 0) {
         line += ` | Delivery fee: LKR ${p.delivery_price}`;
       }
       if (p.description) line += ` - ${p.description}`;
-      if (p.images && Array.isArray(p.images) && p.images.length > 0) {
-        line += ` | Images: ${p.images.join(", ")}`;
+      const allProductImages = normalizeUrls(p.images);
+      const unsentProductImages = allProductImages.filter((u) => !alreadySentMedia.has(u));
+      if (unsentProductImages.length > 0) {
+        line += ` | Images: ${unsentProductImages.join(", ")}`;
+      } else if (allProductImages.length > 0) {
+        line += ` | Images: (already sent to customer — do not send again)`;
       }
-      if (p.video_url) {
-        line += ` | Video: ${p.video_url}`;
+      if (p.video_url && typeof p.video_url === "string" && p.video_url.trim()) {
+        line += ` | Video: ${p.video_url.trim()}`;
       }
       if (p.variations && Array.isArray(p.variations) && p.variations.length > 0) {
         const leasingSections: string[] = [];
@@ -148,9 +225,16 @@ serve(async (req) => {
 
         for (const v of p.variations as any[]) {
           if (v?.type === "leasing_matrix" && Array.isArray(v.tiers)) {
-            const tierStrs = v.tiers.map((t: any) =>
-              `Downpayment LKR ${Number(t.downpayment).toLocaleString("en-US")}/- (3Y: ${formatLeasingRate(t.year_3)}, 4Y: ${formatLeasingRate(t.year_4)}, 5Y: ${formatLeasingRate(t.year_5)})`
-            );
+            const tierStrs = v.tiers
+              .map((t: any) => {
+                const terms: string[] = [];
+                if (isAvailableLeasingRate(t.year_3)) terms.push(`3Y: ${formatLeasingRate(t.year_3)}`);
+                if (isAvailableLeasingRate(t.year_4)) terms.push(`4Y: ${formatLeasingRate(t.year_4)}`);
+                if (isAvailableLeasingRate(t.year_5)) terms.push(`5Y: ${formatLeasingRate(t.year_5)}`);
+                if (terms.length === 0) return null;
+                return `Downpayment LKR ${Number(t.downpayment).toLocaleString("en-US")}/- (${terms.join(", ")})`;
+              })
+              .filter(Boolean) as string[];
             if (tierStrs.length > 0) {
               leasingSections.push(tierStrs.join("; "));
             }
@@ -184,20 +268,21 @@ serve(async (req) => {
       return line;
     }).join("\n");
 
-    // Build a map of product name → first image URL for sending images
-    const productImageMap: Record<string, string> = {};
+    // Build a map of product name → unsent image URLs for sending images
+    const productImageListMap: Record<string, string[]> = {};
     const productVideoMap: Record<string, string> = {};
     for (const p of products) {
-      if (p.images && Array.isArray(p.images) && p.images.length > 0) {
-        productImageMap[p.name.toLowerCase()] = p.images[0];
+      const unsentProductImages = normalizeUrls(p.images).filter((u) => !alreadySentMedia.has(u));
+      if (unsentProductImages.length > 0) {
+        productImageListMap[p.name.toLowerCase()] = unsentProductImages;
       }
-      if (p.video_url) {
-        productVideoMap[p.name.toLowerCase()] = p.video_url;
+      if (p.video_url && typeof p.video_url === "string" && p.video_url.trim()) {
+        productVideoMap[p.name.toLowerCase()] = p.video_url.trim();
       }
     }
 
     // Build FAQ context with IDs so AI can report which ones it used
-    const faqContext = faqs.map(f => 
+    const faqContext = faqs.map(f =>
       `[FAQ_ID:${f.id}] Q: ${f.question}\nA: ${f.answer}${f.products?.name ? ` (Related to: ${f.products.name})` : ""}`
     ).join("\n\n");
 
@@ -208,7 +293,7 @@ serve(async (req) => {
       .map(msg => `${msg.direction === "inbound" ? "Customer" : "Assistant"}: ${msg.message}`)
       .join("\n");
 
-const systemPrompt = `You are an intelligent WhatsApp chatbot assistant for a business. You help customers with:
+    const systemPrompt = `You are an intelligent WhatsApp chatbot assistant for a business. You help customers with:
 1. Product inquiries
 2. Answering FAQs
 3. Taking orders
@@ -251,7 +336,7 @@ IMPORTANT GUIDELINES:
     🔹 4Y - 54850
     🔹 5Y - 49550
 
-    (List every available downpayment tier for the requested model in this same layout, separated by blank lines.)
+    (List every available downpayment tier for the requested model in this same layout, separated by blank lines. Only include terms 3Y/4Y/5Y that have a numeric rate listed; never write "Call Finance Dept" or N/A. If a customer asks about a downpayment or term without a listed rate, politely tell them in their language to contact the finance team on 0706 333 456 / 0760 123 432.)
 - If a customer wants to order, guide them through collecting: name, phone, product selection with variations, quantity, and payment method.
 - DIGITAL vs PHYSICAL PRODUCTS:
    - For PHYSICAL products: Also collect the customer's district/city and full shipping address. Offer both Cash on Delivery (COD) and Bank Transfer as payment options. If a delivery fee is listed for the product, ADD it to the total and show it as a separate line item in the order summary.
@@ -260,26 +345,27 @@ ${freeDeliveryThreshold > 0 ? `   - FREE DELIVERY THRESHOLD: If the order subtot
 - Sub-variants marked as REQUIRED must be selected by the customer before confirming an order. Always ask for required sub-variants if the customer hasn't specified them.
 - For payment, provide ALL configured payment account details to the customer. List every account with emoji separators:
 ${(() => {
-  const accounts = paymentInfo.accounts;
-  if (accounts && Array.isArray(accounts) && accounts.length > 0) {
-    return accounts.map((a: any, i: number) => {
-      const type = a.account_type || "bank";
-      const label = a.account_label || a.bank_name || "Not configured";
-      const number = a.account_number || "Not configured";
-      const name = a.account_name || "Not configured";
-      if (type === "crypto") return `  ${i + 1}. Crypto/Wallet: ${label}, Address/ID: ${number}, Name: ${name}`;
-      if (type === "digital") return `  ${i + 1}. Digital Wallet: ${label}, Account: ${number}, Name: ${name}`;
-      return `  ${i + 1}. Bank: ${label}, Account: ${number}, Name: ${name}`;
-    }).join("\n");
-  }
-  return `  Bank: ${paymentInfo.bank_name || "Not configured"}, Account: ${paymentInfo.account_number || "Not configured"}, Name: ${paymentInfo.account_name || "Not configured"}`;
-})()}
+        const accounts = paymentInfo.accounts;
+        if (accounts && Array.isArray(accounts) && accounts.length > 0) {
+          return accounts.map((a: any, i: number) => {
+            const type = a.account_type || "bank";
+            const label = a.account_label || a.bank_name || "Not configured";
+            const number = a.account_number || "Not configured";
+            const name = a.account_name || "Not configured";
+            if (type === "crypto") return `  ${i + 1}. Crypto/Wallet: ${label}, Address/ID: ${number}, Name: ${name}`;
+            if (type === "digital") return `  ${i + 1}. Digital Wallet: ${label}, Account: ${number}, Name: ${name}`;
+            return `  ${i + 1}. Bank: ${label}, Account: ${number}, Name: ${name}`;
+          }).join("\n");
+        }
+        return `  Bank: ${paymentInfo.bank_name || "Not configured"}, Account: ${paymentInfo.account_number || "Not configured"}, Name: ${paymentInfo.account_name || "Not configured"}`;
+      })()}
 - STRICT DATA BOUNDARY: You must ONLY use the product catalog, FAQs, and payment information provided below. Do NOT make up products, prices, features, or answers that are not explicitly listed. If a customer asks about something not covered, politely say you don't have that information and suggest they contact the business directly.
 - IDENTITY: Never call Bajaj Sihina Niwasa an importer. David Pieris Motor Company imports Bajaj three-wheelers; Bajaj Sihina Niwasa is an authorized sales dealer (අලෙවි නියෝජිත) in Ambalangoda.
 - NO HIDDEN FEES: Never mention oil/parts charges for the 1st free service, or say insurance is collected at downpayment.
 
 PRODUCT IMAGES:
-- When a customer asks about a specific product that has images, include ALL the image URLs in separate <IMAGE_URL>url</IMAGE_URL> tags at the END of your response. Include all images for the product to give them a complete view.
+- When a customer asks about a product (or asks for images/photos of a discussed product) that has unsent images listed in the catalog, include ONLY those unsent image URLs in separate <IMAGE_URL>url</IMAGE_URL> tags at the END of your response.
+- NEVER send or include <IMAGE_URL> tags for images that were already sent to this customer earlier in the conversation. If a product's images are marked as already sent, do NOT output <IMAGE_URL> tags for it and do NOT say you are sending photos again (if asked, briefly note that the photos were already shared earlier).
 - Only use image URLs from the product catalog below. Never make up image URLs.
 
 PRODUCT VIDEOS:
@@ -355,8 +441,8 @@ CHAT FLOW GUIDELINES:
     // ------------------------------------------------------------------
     const aiGenerateUrl = Deno.env.get("AI_GENERATE_URL");
     const botApiKey = Deno.env.get("BOT_API_KEY");
-    const MODEL = "google/gemini-3-flash-preview";
-    const MAX_TOKENS = 500;
+    const MODEL = "google/gemini-2.5-flash-lite";
+    const MAX_TOKENS = 1700;
 
     let aiResponse: Response;
     if (aiGenerateUrl && botApiKey) {
@@ -416,7 +502,7 @@ CHAT FLOW GUIDELINES:
     if (usedFaqsMatch && trackedFaqIds.length > 0) {
       const usedIds = usedFaqIds;
       const trackedUsedIds = usedIds.filter((id: string) => trackedFaqIds.includes(id));
-      
+
       if (trackedUsedIds.length > 0) {
         console.log(`Tracked FAQs used: ${trackedUsedIds.join(", ")} for phone ${phoneNumber}`);
         const usageLogs = trackedUsedIds.map((faqId: string) => ({
@@ -542,48 +628,68 @@ CHAT FLOW GUIDELINES:
       }
     }
 
-    // Resolve FAQ attachments: only for FAQs the AI actually used, first time per conversation,
-    // max 4 attachments in one reply.
+    const explicitMediaRequest = /(\b(images?|imgs?|photos?|pics?|pictures?|media|videos?|brochures?|pdfs?)\b|පින්තූර|ඡායාරූප|ෆොටෝ|වීඩියෝ|புகைப்பட|படம்|படங்கள்)/i.test(trimmedMessage);
+
+    // Extract image URLs if present, skipping any already sent to this customer
+    const imageUrlMatches = Array.from(responseText.matchAll(/<IMAGE_URL>([\s\S]*?)<\/IMAGE_URL>/g));
+    let imageUrls = Array.from(
+      new Set(imageUrlMatches.map(m => m[1].trim()).filter(Boolean))
+    ).filter((u) => !alreadySentMedia.has(u));
+    if (imageUrls.length === 0 && explicitMediaRequest) {
+      const productNames = Object.keys(productImageListMap).sort((a, b) => b.length - a.length);
+      const findProductImages = (text: string): string[] | null => {
+        const lower = (text || "").toLowerCase();
+        const match = productNames.find((name) => lower.includes(name));
+        return match ? productImageListMap[match] : null;
+      };
+      let fallbackImages = findProductImages(trimmedMessage) || findProductImages(responseText);
+      if (!fallbackImages && Array.isArray(conversationHistory)) {
+        for (let i = conversationHistory.length - 1; i >= 0; i--) {
+          fallbackImages = findProductImages((conversationHistory[i] as ConversationMessage)?.message || "");
+          if (fallbackImages) break;
+        }
+      }
+      if (!fallbackImages && productNames.length === 1) {
+        fallbackImages = productImageListMap[productNames[0]];
+      }
+      if (fallbackImages && fallbackImages.length > 0) {
+        imageUrls = fallbackImages.filter((u) => !alreadySentMedia.has(u));
+        if (imageUrls.length > 0) {
+          console.log(`Fallback product images attached (${imageUrls.length})`);
+        }
+      }
+    }
+    const imageUrl = imageUrls.length > 0 ? imageUrls[0] : null;
+
+    // Resolve FAQ attachments: only for FAQs the AI actually used, max 4 attachments in one reply.
+    // Never re-send images that were already sent to this customer (or already queued in imageUrls).
+    const isNonImageMedia = (u: string) =>
+      /\.(mp4|mov|avi|webm|3gp|3gpp|mp3|wav|ogg|m4a|aac|amr|opus|pdf|docx?|xlsx?|pptx?|csv|txt)(\?|$)/i.test(u);
+    const queuedImages = new Set(imageUrls);
     let faqMedia: string[] = [];
     if (usedFaqIds.length > 0) {
       const candidates: string[] = [];
       for (const id of usedFaqIds) {
         const faq = faqs.find((f: any) => f.id === id);
-        const urls = Array.isArray(faq?.media_urls) ? faq!.media_urls : [];
+        const urls = normalizeUrls(faq?.media_urls);
         for (const u of urls) {
-          if (typeof u === "string" && u.trim() && !candidates.includes(u)) candidates.push(u);
+          if (!candidates.includes(u) && !queuedImages.has(u)) candidates.push(u);
         }
       }
 
       if (candidates.length > 0) {
-        // Skip anything already sent to this customer before
-        const { data: priorRows } = await supabase
-          .from("conversations")
-          .select("metadata")
-          .eq("user_id", userId)
-          .eq("phone_number", phoneNumber)
-          .eq("direction", "outbound")
-          .not("metadata", "is", null)
-          .order("created_at", { ascending: false })
-          .limit(200);
-
-        const alreadySent = new Set<string>();
-        for (const row of priorRows || []) {
-          const sent = (row as any)?.metadata?.faqMedia;
-          if (Array.isArray(sent)) sent.forEach((u: string) => alreadySent.add(u));
-        }
-
-        faqMedia = candidates.filter((u) => !alreadySent.has(u)).slice(0, 4);
+        faqMedia = candidates
+          .filter((u) =>
+            explicitMediaRequest
+              ? !(alreadySentMedia.has(u) && !isNonImageMedia(u))
+              : !alreadySentMedia.has(u)
+          )
+          .slice(0, 4);
         if (faqMedia.length > 0) {
           console.log(`FAQ attachments to send (${faqMedia.length}): ${faqMedia.join(", ")}`);
         }
       }
     }
-
-    // Extract image URLs if present
-    const imageUrlMatches = Array.from(responseText.matchAll(/<IMAGE_URL>([\s\S]*?)<\/IMAGE_URL>/g));
-    const imageUrls = imageUrlMatches.map(m => m[1].trim());
-    const imageUrl = imageUrls.length > 0 ? imageUrls[0] : null;
     // Extract video URL if present
     const videoUrlMatch = responseText.match(/<VIDEO_URL>([\s\S]*?)<\/VIDEO_URL>/);
     const videoUrl = videoUrlMatch ? videoUrlMatch[1].trim() : null;

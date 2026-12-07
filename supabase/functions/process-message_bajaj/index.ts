@@ -351,38 +351,57 @@ async function processMessage(
   const faqMedia: string[] = Array.isArray(aiData.faqMedia) ? aiData.faqMedia : [];
   console.log(`[${corrId}] AI reply: ${replyMessage?.substring(0, 100)}${replyImageUrls.length > 0 ? ` (with ${replyImageUrls.length} images)` : ""}${replyVideoUrl ? " (with video)" : ""}${followupMessage ? " (with followup)" : ""}`);
 
-  // 7. Store outgoing message
+  // 7. Send reply via WhatsApp: video first, then images, then FAQ media, then text
+  mark("send_start");
+
+  // Send video first if present
+  const sentInReply = new Set<string>();
+  if (replyVideoUrl) {
+    const video = typeof replyVideoUrl === "string" ? replyVideoUrl.trim() : "";
+    if (video) {
+      sentInReply.add(video);
+      await sendWhatsAppMedia(supabaseUrl, supabaseServiceKey, phoneNumber, video, sessionApiKey);
+    }
+  }
+
+  // Send image(s) next if present (deduplicated within this reply)
+  const deliveredImageUrls: string[] = [];
+  for (const rawUrl of replyImageUrls) {
+    const url = typeof rawUrl === "string" ? rawUrl.trim() : "";
+    if (!url || sentInReply.has(url)) continue;
+    sentInReply.add(url);
+    const ok = await sendWhatsAppMedia(supabaseUrl, supabaseServiceKey, phoneNumber, url, sessionApiKey);
+    if (ok) deliveredImageUrls.push(url);
+  }
+
+  // Send FAQ attachments (images / videos / PDFs) with no caption, before the text reply
+  const deliveredFaqMedia: string[] = [];
+  for (const rawUrl of faqMedia) {
+    const url = typeof rawUrl === "string" ? rawUrl.trim() : "";
+    if (!url || sentInReply.has(url)) continue;
+    sentInReply.add(url);
+    const ok = await sendWhatsAppMedia(supabaseUrl, supabaseServiceKey, phoneNumber, url, sessionApiKey);
+    if (ok) deliveredFaqMedia.push(url);
+  }
+
+  // Send text message last
+  await sendWhatsApp(supabaseUrl, supabaseServiceKey, phoneNumber, replyMessage, null, sessionApiKey);
+
+  // 8. Store outgoing message (record delivered image & FAQ media URLs so they aren't re-sent)
   mark("store_outbound_start");
   await supabase.from("conversations").insert({
     phone_number: phoneNumber,
     message: replyMessage,
     direction: "outbound",
-    message_type: replyImageUrls.length > 0 ? "image" : "text",
-    metadata: { correlationId: corrId, ...(faqMedia.length > 0 ? { faqMedia } : {}) },
+    message_type: deliveredImageUrls.length > 0 ? "image" : "text",
+    metadata: {
+      correlationId: corrId,
+      ...(deliveredImageUrls.length > 0 ? { imageUrls: deliveredImageUrls } : {}),
+      ...(deliveredFaqMedia.length > 0 ? { faqMedia: deliveredFaqMedia } : {}),
+    },
     user_id: userId,
   });
   mark("store_outbound_end");
-
-  // 8. Send reply via WhatsApp: video first, then images, then text
-  mark("send_start");
-
-  // Send video first if present
-  if (replyVideoUrl) {
-    await sendWhatsAppMedia(supabaseUrl, supabaseServiceKey, phoneNumber, replyVideoUrl, sessionApiKey);
-  }
-
-  // Send image(s) next if present
-  for (const url of replyImageUrls) {
-    await sendWhatsAppMedia(supabaseUrl, supabaseServiceKey, phoneNumber, url, sessionApiKey);
-  }
-
-  // Send FAQ attachments (images / videos / PDFs) with no caption, before the text reply
-  for (const url of faqMedia) {
-    await sendWhatsAppMedia(supabaseUrl, supabaseServiceKey, phoneNumber, url, sessionApiKey);
-  }
-
-  // Send text message last
-  await sendWhatsApp(supabaseUrl, supabaseServiceKey, phoneNumber, replyMessage, null, sessionApiKey);
 
   // Send order follow-up message if present
   if (followupMessage) {
@@ -441,7 +460,9 @@ async function handleWelcomeMessage(
   const welcomeSequence: Array<{ type: string; url?: string; text?: string }> = welcomeSettings?.value?.welcome_sequence || [];
 
   mark("send_start");
-  let sentTexts: string[] = [];
+  const sentTexts: string[] = [];
+  const deliveredWelcomeMedia: string[] = [];
+  const sentWelcomeSet = new Set<string>();
 
   if (welcomeSequence.length > 0) {
     for (const seqItem of welcomeSequence) {
@@ -453,8 +474,13 @@ async function handleWelcomeMessage(
           sentTexts.push(textToSend.trim());
         }
       } else if (seqItem.type === "media" && seqItem.url) {
-        console.log(`[${corrId}] Sending welcome media (sequence): ${seqItem.url.substring(0, 80)}`);
-        await sendWhatsAppMedia(supabaseUrl, supabaseServiceKey, phoneNumber, seqItem.url, sessionApiKey);
+        const mediaUrl = seqItem.url.trim();
+        if (mediaUrl && !sentWelcomeSet.has(mediaUrl)) {
+          sentWelcomeSet.add(mediaUrl);
+          console.log(`[${corrId}] Sending welcome media (sequence): ${mediaUrl.substring(0, 80)}`);
+          const ok = await sendWhatsAppMedia(supabaseUrl, supabaseServiceKey, phoneNumber, mediaUrl, sessionApiKey);
+          if (ok) deliveredWelcomeMedia.push(mediaUrl);
+        }
       }
     }
   } else {
@@ -462,23 +488,42 @@ async function handleWelcomeMessage(
       await sendWhatsApp(supabaseUrl, supabaseServiceKey, phoneNumber, welcomeText, null, sessionApiKey);
       sentTexts.push(welcomeText.trim());
     }
-    for (const mediaUrl of welcomeMediaUrls) {
-      await sendWhatsAppMedia(supabaseUrl, supabaseServiceKey, phoneNumber, mediaUrl, sessionApiKey);
+    for (const rawMediaUrl of welcomeMediaUrls) {
+      const mediaUrl = typeof rawMediaUrl === "string" ? rawMediaUrl.trim() : "";
+      if (mediaUrl && !sentWelcomeSet.has(mediaUrl)) {
+        sentWelcomeSet.add(mediaUrl);
+        const ok = await sendWhatsAppMedia(supabaseUrl, supabaseServiceKey, phoneNumber, mediaUrl, sessionApiKey);
+        if (ok) deliveredWelcomeMedia.push(mediaUrl);
+      }
     }
   }
   mark("send_end");
 
   if (sentTexts.length > 0) {
-    const historyInserts = sentTexts.map(text => ({
+    const historyInserts = sentTexts.map((text, idx) => ({
       phone_number: phoneNumber,
       message: text,
       direction: "outbound",
-      message_type: "text",
-      metadata: { type: "welcome_message", correlationId: corrId },
+      message_type: idx === 0 && deliveredWelcomeMedia.length > 0 ? "image" : "text",
+      metadata: {
+        type: "welcome_message",
+        correlationId: corrId,
+        ...(idx === 0 && deliveredWelcomeMedia.length > 0 ? { imageUrls: deliveredWelcomeMedia } : {}),
+      },
       user_id: userId,
     }));
     await supabase.from("conversations").insert(historyInserts);
     console.log(`[${corrId}] Stored ${sentTexts.length} welcome message(s) in conversation history`);
+  } else if (deliveredWelcomeMedia.length > 0) {
+    await supabase.from("conversations").insert({
+      phone_number: phoneNumber,
+      message: "🖼️ [Welcome media]",
+      direction: "outbound",
+      message_type: "image",
+      metadata: { type: "welcome_message", correlationId: corrId, imageUrls: deliveredWelcomeMedia },
+      user_id: userId,
+    });
+    console.log(`[${corrId}] Stored welcome media in conversation history`);
   }
 
   console.log(`[${corrId}] Welcome message sent, skipping AI for first message`);
@@ -520,20 +565,26 @@ async function sendWhatsAppMedia(
   to: string,
   mediaUrl: string,
   sessionApiKey: string
-) {
-  const res = await fetch(`${supabaseUrl}/functions/v1/send-whatsapp_bajaj`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${supabaseServiceKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ to, mediaUrl, sessionApiKey }),
-  });
+): Promise<boolean> {
+  try {
+    const res = await fetch(`${supabaseUrl}/functions/v1/send-whatsapp_bajaj`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${supabaseServiceKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ to, mediaUrl, sessionApiKey }),
+    });
 
-  if (!res.ok) {
-    console.error("Send media error:", await res.text());
-  } else {
+    if (!res.ok) {
+      console.error(`Send media error [${res.status}] for ${mediaUrl}:`, await res.text());
+      return false;
+    }
     console.log("Media sent:", mediaUrl.substring(0, 80));
+    return true;
+  } catch (err) {
+    console.error(`Send media exception for ${mediaUrl}:`, err);
+    return false;
   }
 }
 
