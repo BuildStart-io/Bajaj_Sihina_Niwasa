@@ -405,7 +405,9 @@ export type Database = {
           images: string[] | null
           is_active: boolean
           name: string
+          original_price: number | null
           price: number
+          pricing_details: Json
           product_type: string
           updated_at: string
           user_id: string
@@ -420,7 +422,9 @@ export type Database = {
           images?: string[] | null
           is_active?: boolean
           name: string
+          original_price?: number | null
           price?: number
+          pricing_details?: Json
           product_type?: string
           updated_at?: string
           user_id: string
@@ -435,7 +439,9 @@ export type Database = {
           images?: string[] | null
           is_active?: boolean
           name?: string
+          original_price?: number | null
           price?: number
+          pricing_details?: Json
           product_type?: string
           updated_at?: string
           user_id?: string

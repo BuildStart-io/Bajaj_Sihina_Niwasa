@@ -119,8 +119,17 @@ serve(async (req) => {
     const deliverySettings = settings.find(s => s.key === "delivery_settings")?.value || {};
     const freeDeliveryThreshold = deliverySettings.free_delivery_threshold || 0;
 
+    const formatAmount = (val: unknown) => {
+      if (val === null || val === undefined || val === "") return "N/A";
+      const n = Number(val);
+      return Number.isFinite(n) ? `Rs. ${n.toLocaleString()}` : String(val);
+    };
+
     const productCatalog = products.map(p => {
-      let line = `- ${p.name}: Base price LKR ${p.price} (${p.product_type})`;
+      const hasDiscount = p.original_price && Number(p.original_price) > Number(p.price);
+      let line = hasDiscount
+        ? `- ${p.name}: Original price LKR ${Number(p.original_price).toLocaleString()}, Discounted Cash price LKR ${Number(p.price).toLocaleString()} (${p.product_type})`
+        : `- ${p.name}: Base price LKR ${Number(p.price).toLocaleString()} (${p.product_type})`;
       if (p.product_type === "physical" && p.delivery_price && p.delivery_price > 0) {
         line += ` | Delivery fee: LKR ${p.delivery_price}`;
       }
@@ -131,9 +140,58 @@ serve(async (req) => {
       if (p.video_url) {
         line += ` | Video: ${p.video_url}`;
       }
+      if (p.pricing_details && typeof p.pricing_details === "object" && !Array.isArray(p.pricing_details)) {
+        const pd = p.pricing_details as any;
+        const detailsLines: string[] = [];
+        if (pd.cash_reg_transport_fee) {
+          const totalCash = Number(p.price) + Number(pd.cash_reg_transport_fee);
+          detailsLines.push(`  Cash Registration & Transport: ${formatAmount(pd.cash_reg_transport_fee)} (Total Cash: ${formatAmount(totalCash)})`);
+        }
+        if (pd.leasing_reg_fee || pd.leasing_transport_fee) {
+          const reg = Number(pd.leasing_reg_fee || 0);
+          const trans = Number(pd.leasing_transport_fee || 0);
+          detailsLines.push(`  Leasing Registration (${formatAmount(reg)}) + Transport (${formatAmount(trans)}) = ${formatAmount(reg + trans)}`);
+        }
+        if (pd.min_downpayment) {
+          detailsLines.push(`  Minimum Down Payment: ${formatAmount(pd.min_downpayment)}`);
+        }
+        if (pd.tier_b_min_downpayment) {
+          detailsLines.push(`  60%+ Tier B Minimum Down Payment: ${formatAmount(pd.tier_b_min_downpayment)}`);
+        }
+        if (pd.downpayment_deduction_note) {
+          detailsLines.push(`  Down Payment Note: ${pd.downpayment_deduction_note}`);
+        }
+        if (pd.personal_loan_note) {
+          detailsLines.push(`  Personal Loan Note (> ${formatAmount(pd.personal_loan_threshold || 550000)}): ${pd.personal_loan_note}`);
+        }
+        const tiers = Array.isArray(pd.leasing_tiers) ? pd.leasing_tiers : [];
+        const tierA = tiers.filter((t: any) => t.tier_type === "below_60");
+        const tierB = tiers.filter((t: any) => t.tier_type === "above_60");
+        if (tierA.length > 0) {
+          detailsLines.push(`  --- TIER A: Below 60% Down Payment${pd.tier_a_note ? ` (Mandatory note: "${pd.tier_a_note}")` : ""} ---`);
+          for (const t of tierA) {
+            detailsLines.push(`    DP ${formatAmount(t.downpayment)} | Reduces ${formatAmount(t.deducted_from_price)} | Loan ${formatAmount(t.loan_amount)} | 3yr: ${formatAmount(t.year_3)} | 4yr: ${formatAmount(t.year_4)} | 5yr: ${formatAmount(t.year_5)}`);
+          }
+        }
+        if (tierB.length > 0) {
+          detailsLines.push(`  --- TIER B: 60% or Higher Down Payment${pd.tier_b_note ? ` (${pd.tier_b_note})` : ""} ---`);
+          for (const t of tierB) {
+            detailsLines.push(`    DP ${formatAmount(t.downpayment)} | Loan ${formatAmount(t.loan_amount)} | 3yr: ${formatAmount(t.year_3)} | 4yr: ${formatAmount(t.year_4)} | 5yr: ${formatAmount(t.year_5)}`);
+          }
+        }
+        if (detailsLines.length > 0) {
+          line += `\n${detailsLines.join("\n")}`;
+        }
+      }
       if (p.variations && Array.isArray(p.variations) && p.variations.length > 0) {
         const varLines = p.variations.map((v: any) => {
-          const opts = v.options?.map((o: any) => {
+          if (v.type === "leasing_matrix" && Array.isArray(v.tiers)) {
+            const tierStrs = v.tiers.map((t: any) =>
+              `DP ${formatAmount(t.downpayment)}: 3yr ${formatAmount(t.year_3)}, 4yr ${formatAmount(t.year_4)}, 5yr ${formatAmount(t.year_5)}`
+            ).join("; ");
+            return `${v.name}: ${tierStrs}`;
+          }
+          const opts = (v.options || []).map((o: any) => {
             if (typeof o !== "object") return o;
             let optStr = `${o.label}: LKR ${o.price}`;
             if (o.subVariants && Array.isArray(o.subVariants) && o.subVariants.length > 0) {

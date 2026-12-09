@@ -216,7 +216,7 @@ export default function VariationEditor({ variations, onChange }: VariationEdito
               <span />
               <span />
             </div>
-            {variation.options.map((option, optIndex) => {
+            { (variation.options || []).map((option, optIndex) => {
               const expandKey = `${varIndex}-${optIndex}`;
               const isExpanded = expandedOptions[expandKey];
               const hasSubVariants = option.subVariants && option.subVariants.length > 0;

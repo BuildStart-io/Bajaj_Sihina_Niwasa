@@ -18,6 +18,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useToast } from "@/hooks/use-toast";
 import { ArrowLeft, Loader2, Package, HelpCircle, ShoppingCart, Pencil, Trash2, Plus, MessageSquare, CreditCard, KeyRound, Users, Copy } from "lucide-react";
 import VariationEditor, { type Variation } from "@/components/products/VariationEditor";
+import PricingDetailsEditor, { normalizePricingDetails, type ProductPricingDetails } from "@/components/products/PricingDetailsEditor";
 import AdminBillingManager from "@/components/admin/AdminBillingManager";
 import AdminUsageStats from "@/components/admin/AdminUsageStats";
 
@@ -36,8 +37,10 @@ export default function AdminUserDetail() {
   const [prodName, setProdName] = useState("");
   const [prodDesc, setProdDesc] = useState("");
   const [prodPrice, setProdPrice] = useState("");
+  const [prodOriginalPrice, setProdOriginalPrice] = useState("");
   const [prodType, setProdType] = useState("physical");
   const [prodVariations, setProdVariations] = useState<Variation[]>([]);
+  const [prodPricingDetails, setProdPricingDetails] = useState<ProductPricingDetails>({ leasing_tiers: [] });
   const [prodActive, setProdActive] = useState(true);
 
   // FAQ dialog
@@ -99,8 +102,8 @@ export default function AdminUserDetail() {
 
   // Product CRUD
   const resetProductForm = () => {
-    setProdName(""); setProdDesc(""); setProdPrice(""); setProdType("physical");
-    setProdVariations([]); setProdActive(true); setEditingProduct(null);
+    setProdName(""); setProdDesc(""); setProdPrice(""); setProdOriginalPrice(""); setProdType("physical");
+    setProdVariations([]); setProdPricingDetails({ leasing_tiers: [] }); setProdActive(true); setEditingProduct(null);
   };
 
   const openEditProduct = (p: any) => {
@@ -108,8 +111,10 @@ export default function AdminUserDetail() {
     setProdName(p.name);
     setProdDesc(p.description || "");
     setProdPrice(p.price.toString());
+    setProdOriginalPrice(p.original_price ? p.original_price.toString() : "");
     setProdType(p.product_type);
     setProdVariations(Array.isArray(p.variations) ? p.variations : []);
+    setProdPricingDetails(normalizePricingDetails(p.pricing_details));
     setProdActive(p.is_active);
     setProductDialogOpen(true);
   };
@@ -117,6 +122,7 @@ export default function AdminUserDetail() {
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
+    const parsedOriginal = prodOriginalPrice.trim() ? parseFloat(prodOriginalPrice) : null;
     const res = await supabase.functions.invoke("admin-manage-users_bajaj", {
       body: {
         action: editingProduct ? "update_product" : "create_product",
@@ -126,8 +132,10 @@ export default function AdminUserDetail() {
           name: prodName,
           description: prodDesc || null,
           price: parseFloat(prodPrice),
+          original_price: parsedOriginal && Number.isFinite(parsedOriginal) ? parsedOriginal : null,
           product_type: prodType,
           variations: prodVariations,
+          pricing_details: prodPricingDetails,
           is_active: prodActive,
         },
       },
@@ -496,20 +504,24 @@ export default function AdminUserDetail() {
 
         {/* Product Dialog */}
         <Dialog open={productDialogOpen} onOpenChange={(open) => { setProductDialogOpen(open); if (!open) resetProductForm(); }}>
-          <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>{editingProduct ? "Edit Product" : "Add Product"}</DialogTitle>
               <DialogDescription>For {profile?.business_name || profile?.email}</DialogDescription>
             </DialogHeader>
             <form onSubmit={handleSaveProduct} className="space-y-4">
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="space-y-2">
                   <Label>Product Name *</Label>
                   <Input value={prodName} onChange={(e) => setProdName(e.target.value)} required />
                 </div>
                 <div className="space-y-2">
-                  <Label>Price *</Label>
+                  <Label>Price (LKR) *</Label>
                   <Input type="number" step="0.01" value={prodPrice} onChange={(e) => setProdPrice(e.target.value)} required />
+                </div>
+                <div className="space-y-2">
+                  <Label>Original Price (Optional)</Label>
+                  <Input type="number" step="0.01" value={prodOriginalPrice} onChange={(e) => setProdOriginalPrice(e.target.value)} placeholder="Before discount" />
                 </div>
               </div>
               <div className="space-y-2">
@@ -532,6 +544,11 @@ export default function AdminUserDetail() {
                   <Label>Active</Label>
                 </div>
               </div>
+              <PricingDetailsEditor
+                pricingDetails={prodPricingDetails}
+                onChange={setProdPricingDetails}
+                basePrice={parseFloat(prodPrice) || 0}
+              />
               <VariationEditor variations={prodVariations} onChange={setProdVariations} />
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => setProductDialogOpen(false)}>Cancel</Button>

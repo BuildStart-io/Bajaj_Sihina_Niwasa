@@ -635,6 +635,8 @@ CREATE TABLE bajaj.products (
     user_id uuid NOT NULL,
     delivery_price numeric DEFAULT 0,
     video_url text,
+    original_price numeric(10,2),
+    pricing_details jsonb DEFAULT '{}'::jsonb NOT NULL,
     CONSTRAINT products_product_type_check CHECK ((product_type = ANY (ARRAY['physical'::text, 'digital'::text])))
 );
 
