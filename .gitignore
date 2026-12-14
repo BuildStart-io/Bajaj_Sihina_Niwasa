@@ -6,3 +6,7 @@ dist/
 .gemini/
 *.exp
 .vercel
+*.meta
+*.bkp
+*.xl
+docker/volumes/minio/.minio.sys

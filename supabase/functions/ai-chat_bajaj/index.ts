@@ -262,8 +262,8 @@ IMPORTANT GUIDELINES:
     💳 Digital Wallet
     Account: wallet@email.com
     Name: Jane Doe
-  - For order summaries, use emojis to mark each section (📦 Items, 💰 Total, 🚚 Delivery, 💳 Payment)
-- If a customer wants to order, guide them through collecting: name, phone, product selection with variations, quantity, and payment method.
+  - For order summaries, use emojis to mark each section (📦 Items, 💰 Total, 💳 Payment)
+- If a customer wants to order, guide them through collecting: Quantity, phone, product selection with variations, quantity, and payment method.
 - DIGITAL vs PHYSICAL PRODUCTS:
    - For PHYSICAL products: Also collect the customer's district/city and full shipping address. Offer both Cash on Delivery (COD) and Bank Transfer as payment options. If a delivery fee is listed for the product, ADD it to the total and show it as a separate line item in the order summary.
 ${freeDeliveryThreshold > 0 ? `   - FREE DELIVERY THRESHOLD: If the order subtotal (before delivery fee) for physical products is LKR ${freeDeliveryThreshold} or more, waive the delivery fee entirely and inform the customer they qualify for free delivery. If below this threshold, apply the normal delivery fee.` : ""}

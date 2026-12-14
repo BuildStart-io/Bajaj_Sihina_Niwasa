@@ -31,7 +31,6 @@ SET
     "tier_a_note": "සාමාන්‍ය ක්‍රමයට ලීසිං පහසුකම් ලබාගැනීමට නම් වාහන වටිනාකමින් 60%ක මූලික ගෙවීමක් කල යුතුය. එහිදී වාරිකය විශාල වශයෙන් අඩුවෙයි. අඩු වාරිකයක් ලබා ගැනීමට නම් සාපේක්ෂව ඉහළ මූලික ගෙවීමක් කල යුතුය.",
     "tier_b_note": "Lower Rental, 1 Guarantor, No Applicant Income Proof",
     "personal_loan_note": "මීට අමතරව රු. 550,000/- ට වැඩියෙන් මූලික ගෙවීම කරන අවස්ථාවේදී ඔබට පුද්ගලික ණය පහසුකම් යටතේ ලීසිං පහසුකම් අනුමත කරගැනීමට හැකිය. එම විස්තර සඳහා 0706 333 456 / 0760123432 අමතන්න.",
-    "downpayment_deduction_note": "~Rs. 100,000/- of the down payment goes toward documents fee, insurance, registration charges & dealer commission (so e.g. paying 500,000/- reduces vehicle value by 400,000/-).",
     "leasing_tiers": [
       {"tier_type": "below_60", "downpayment": 500000,  "deducted_from_price": 400000, "loan_amount": 1489000, "year_3": 64850, "year_4": 55350, "year_5": 50000},
       {"tier_type": "below_60", "downpayment": 600000,  "deducted_from_price": 500000, "loan_amount": 1389000, "year_3": 60500, "year_4": 51650, "year_5": 46650},
@@ -65,7 +64,6 @@ SET
     "tier_a_note": "සාමාන්‍ය ක්‍රමයට ලීසිං පහසුකම් ලබාගැනීමට නම් වාහන වටිනාකමින් 60%ක මූලික ගෙවීමක් කල යුතුය. එහිදී වාරිකය විශාල වශයෙන් අඩුවෙයි. අඩු වාරිකයක් ලබා ගැනීමට නම් සාපේක්ෂව ඉහළ මූලික ගෙවීමක් කල යුතුය.",
     "tier_b_note": "Lower Rental, 1 Guarantor, No Applicant Income Proof",
     "personal_loan_note": "මීට අමතරව රු. 550,000/- ට වැඩියෙන් මූලික ගෙවීම කරන අවස්ථාවේදී ඔබට පුද්ගලික ණය පහසුකම් යටතේ ලීසිං පහසුකම් අනුමත කරගැනීමට හැකිය. එම විස්තර සඳහා 0706 333 456 / 0760123432 අමතන්න.",
-    "downpayment_deduction_note": "~Rs. 100,000/- of the down payment goes toward documents fee, insurance, registration charges & dealer commission (so e.g. paying 500,000/- reduces vehicle value by 400,000/-).",
     "leasing_tiers": [
       {"tier_type": "below_60", "downpayment": 500000,  "deducted_from_price": 400000,  "loan_amount": 1675000, "year_3": 72950, "year_4": 62250, "year_5": 56250},
       {"tier_type": "below_60", "downpayment": 600000,  "deducted_from_price": 500000,  "loan_amount": 1575000, "year_3": 68600, "year_4": 58550, "year_5": 52900},
@@ -100,7 +98,6 @@ SET
     "tier_a_note": "සාමාන්‍ය ක්‍රමයට ලීසිං පහසුකම් ලබාගැනීමට නම් වාහන වටිනාකමින් 60%ක මූලික ගෙවීමක් කල යුතුය. එහිදී වාරිකය විශාල වශයෙන් අඩුවෙයි. අඩු වාරිකයක් ලබා ගැනීමට නම් සාපේක්ෂව ඉහළ මූලික ගෙවීමක් කල යුතුය.",
     "tier_b_note": "Lower Rental, 1 Guarantor, No Applicant Income Proof",
     "personal_loan_note": "මීට අමතරව රු. 550,000/- ට වැඩියෙන් මූලික ගෙවීම කරන අවස්ථාවේදී ඔබට පුද්ගලික ණය පහසුකම් යටතේ ලීසිං පහසුකම් අනුමත කරගැනීමට හැකිය. එම විස්තර සඳහා 0706 333 456 / 0769430875 අමතන්න.",
-    "downpayment_deduction_note": "~Rs. 100,000/- of the down payment goes toward documents fee, insurance, registration charges & dealer commission.",
     "leasing_tiers": [
       {"tier_type": "below_60", "downpayment": 825000,  "deducted_from_price": 725000,  "loan_amount": 1624000, "year_3": 70750, "year_4": 64500, "year_5": 54500},
       {"tier_type": "below_60", "downpayment": 900000,  "deducted_from_price": 800000,  "loan_amount": 1549000, "year_3": 67450, "year_4": 57600, "year_5": 52050},
@@ -159,7 +156,9 @@ SET answer = 'How to give a lease quote / ලීස් මිල ගණනක්
 5. If the customer''s Down Payment is in TIER B (60% or HIGHER DP):
    - Show the lower monthly instalment from TIER B of that vehicle''s table in the Product Catalog.
    - Mention that at 60% DP only 1 guarantor is required and applicant income proof is not needed.
-6. Use the exact Cash / Leasing Registration & Transport Fees listed on each product in the Product Catalog.
+6. Registration & Transport Fees:
+   - Q: Do customers need to pay the registration and transport fees separately?
+   - A: No, both registration and transport fees are already included in the down payment, so customers do not need to pay them separately. Use the exact Cash / Leasing Registration & Transport Fees listed for each vehicle in the Product Catalogue if asked for the breakdown.
 7. ADVANCE & BANK DETAILS POLICY (CRITICAL):
 - Advance amount starts from Rs. 10,000/- (ඇඩ්වාන්ස් amount එක රු. 10,000/- ඉදල පුළුවන්).
 - NEVER show bank account details and NEVER write "Bank: Not configured" or "Account: Not configured"!
